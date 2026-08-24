@@ -21,11 +21,13 @@ pub enum Error {
     Unauthorized = 3,
     BatchNotFound = 4,
     BatchTooLarge = 5,
+    NoPendingTransfer = 6,
 }
 
 #[contracttype]
 pub enum DataKey {
     Admin,
+    PendingAdmin,
     BatchCount,
     Batch(u64),
     PrunedUpTo,
@@ -89,6 +91,33 @@ impl ReceiptAnchor {
         env.storage()
             .instance()
             .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
+        Ok(())
+    }
+
+    pub fn transfer_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(Error::NotInitialized)?;
+        admin.require_auth();
+
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        Ok(())
+    }
+
+    pub fn accept_admin(env: Env) -> Result<(), Error> {
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(Error::NoPendingTransfer)?;
+        pending.require_auth();
+
+        env.storage().instance().set(&DataKey::Admin, &pending);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
         Ok(())
     }
 
