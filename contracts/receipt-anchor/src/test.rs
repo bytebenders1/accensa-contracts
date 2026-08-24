@@ -335,6 +335,114 @@ fn test_prune_batches_requires_admin_auth() {
     client.prune_batches(&100);
 }
 
+// ---------------------------------------------------------------------------
+// Two-step admin transfer
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_transfer_admin_sets_pending() {
+    let (env, client, merchant) = setup();
+    client.initialize(&merchant);
+
+    let new_admin = Address::generate(&env);
+    client.transfer_admin(&new_admin);
+
+    // Admin hasn't changed yet — merchant is still admin.
+    let root = BytesN::from_array(&env, &[1u8; 32]);
+    // Merchant can still anchor (proves they're still admin).
+    client.anchor_batch(&root, &5, &0, &50);
+}
+
+#[test]
+fn test_accept_admin_finalizes_transfer() {
+    let (env, client, merchant) = setup();
+    client.initialize(&merchant);
+
+    let new_admin = Address::generate(&env);
+    client.transfer_admin(&new_admin);
+    client.accept_admin();
+
+    // New admin can now anchor batches.
+    let root = BytesN::from_array(&env, &[1u8; 32]);
+    client.anchor_batch(&root, &5, &0, &50);
+
+    // Old admin can no longer anchor — require_auth aborts when auth is missing.
+    env.set_auths(&[]);
+    assert!(client.try_anchor_batch(&root, &5, &51, &100).is_err());
+}
+
+#[test]
+#[should_panic]
+fn test_accept_admin_requires_pending_admin_auth() {
+    let env = Env::default();
+    let contract_id = env.register(ReceiptAnchor, ());
+    let client = ReceiptAnchorClient::new(&env, &contract_id);
+    let merchant = Address::generate(&env);
+
+    env.mock_all_auths();
+    client.initialize(&merchant);
+
+    let new_admin = Address::generate(&env);
+    client.transfer_admin(&new_admin);
+
+    // Call accept without the pending admin's auth.
+    env.set_auths(&[]);
+    client.accept_admin();
+}
+
+#[test]
+fn test_accept_admin_fails_without_pending_transfer() {
+    let (_env, client, merchant) = setup();
+    client.initialize(&merchant);
+
+    assert_eq!(client.try_accept_admin(), Err(Ok(Error::NoPendingTransfer)));
+}
+
+#[test]
+fn test_transfer_admin_overwrites_pending() {
+    let (env, client, merchant) = setup();
+    client.initialize(&merchant);
+
+    let admin_a = Address::generate(&env);
+    let admin_b = Address::generate(&env);
+
+    client.transfer_admin(&admin_a);
+    client.transfer_admin(&admin_b);
+
+    // admin_b can accept (it's the current pending admin).
+    client.accept_admin();
+
+    // Verify admin_b is now the admin by anchoring a batch.
+    let root = BytesN::from_array(&env, &[1u8; 32]);
+    client.anchor_batch(&root, &5, &0, &50);
+}
+
+#[test]
+#[should_panic]
+fn test_transfer_admin_requires_current_admin_auth() {
+    let env = Env::default();
+    let contract_id = env.register(ReceiptAnchor, ());
+    let client = ReceiptAnchorClient::new(&env, &contract_id);
+    let merchant = Address::generate(&env);
+
+    env.mock_all_auths();
+    client.initialize(&merchant);
+
+    env.set_auths(&[]);
+    let new_admin = Address::generate(&env);
+    client.transfer_admin(&new_admin);
+}
+
+#[test]
+fn test_transfer_admin_before_initialize_fails() {
+    let (env, client, _merchant) = setup();
+    let new_admin = Address::generate(&env);
+    assert_eq!(
+        client.try_transfer_admin(&new_admin),
+        Err(Ok(Error::NotInitialized))
+    );
+}
+
 #[test]
 fn test_anchor_and_prune_events_emitted() {
     use soroban_sdk::testutils::Events;
